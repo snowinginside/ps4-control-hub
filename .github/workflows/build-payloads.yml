@@ -25,7 +25,6 @@ jobs:
           mkdir -p $HOME/openorbis payloads src
 
           OO_URL=$(curl -s -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest | jq -r '.assets[] | select(.name | test("linux|ubuntu|toolchain"; "i")) | .browser_download_url' | head -n 1)
-          echo "OpenOrbis URL: $OO_URL"
           wget -q "$OO_URL" -O /tmp/oo_pkg
           if file /tmp/oo_pkg | grep -q "Zip"; then
             unzip -q /tmp/oo_pkg -d $HOME/openorbis
@@ -42,6 +41,7 @@ jobs:
           #include <stdint.h>
           #include <orbis/libkernel.h>
 
+          int sceKernelSetFanTargetTemp(uint8_t temp);
           volatile uint8_t target_celsius = 0x4F;
 
           int main(void) {
@@ -52,7 +52,7 @@ jobs:
           }
           EOF
 
-          # 2. Live APU-Temperatur Sensor (sceKernelGetCpuTemperature auf Port 744 - ohne Kernel-Offsets, alle FW-Versionen)
+          # 2. Live APU-Temperatur Sensor (sceKernelGetCpuTemperature auf Port 744 - alle FW-Versionen)
           cat << 'EOF' > src/temp_sensor.c
           #include <stdint.h>
           #include <string.h>
@@ -60,6 +60,8 @@ jobs:
           #include <sys/socket.h>
           #include <netinet/in.h>
           #include <orbis/libkernel.h>
+
+          int sceKernelGetCpuTemperature(int *temp);
 
           int main(void) {
               int srv = socket(AF_INET, SOCK_STREAM, 0);
