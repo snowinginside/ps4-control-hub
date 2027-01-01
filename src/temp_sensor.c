@@ -4,6 +4,8 @@
  * Anfrage: 12 Bytes. Beginnt sie mit 'L', folgt die Titel-ID eines Spiels, das
  * gestartet werden soll; Antwort dann 0xFFAABBCC, 0x4C4E4348, Rückgabecode, 0.
  * Beginnt sie mit 'K', wird dieses Spiel beendet: 0xFFAABBCC, 0x4B494C4C, Code, 0.
+ * 'P' + 'R'/'O'/'B' (Ruhemodus, aus, Neustart): 0xFFAABBCC, 0x50575221, Code, 0.
+ * 'D' (Speicherplatz): 0xFFAABBCC, 0x44534B53, gesamt in MB, frei in MB.
  * Sonst (Statusabfrage) ist die Antwort: 4 x uint32
  *   0xFFAABBCC, Grad Celsius, CUSA-Nummer des laufenden Spiels (0 = keins),
  *   Prozess-ID des Spiels (0xFFFFFFFF = keins, 0 = nicht feststellbar).
@@ -24,6 +26,7 @@
 #include "launch.h"
 #include "notify.h"
 #include "ps4/cheat.h" /* app_info_t, sceKernelGetAppInfo */
+#include "system.h"
 
 #define PORT 9095
 #define CHEAT_PORT 9096
@@ -123,6 +126,12 @@ static void answer(int client) {
                     response[2] = (uint32_t)close_title(title_id);
                 }
             }
+        } else if (request[0] == 'P') {
+            response[1] = 0x50575221u;
+            response[2] = (uint32_t)power_action((char)request[1]);
+        } else if (request[0] == 'D') {
+            response[1] = 0x44534B53u;
+            disk_space(&response[2], &response[3]);
         } else {
             int temp = 0;
             if (sceKernelGetCpuTemperature(&temp) != 0) temp = 0;

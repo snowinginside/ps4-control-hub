@@ -13,6 +13,6 @@ payloads/fan-threshold.bin: src/fan_threshold.c src/notify.h
 	$(CC) $(CFLAGS) -o $@ $<
 	$(STRIP) $@
 
-payloads/ps4debug.bin: src/temp_sensor.c src/launch.h src/ps4/cheat.h src/notify.h
+payloads/ps4debug.bin: src/temp_sensor.c src/launch.h src/system.h src/ps4/cheat.h src/notify.h
 	$(CC) $(CFLAGS) -o $@ $< -lSceSystemService -lSceUserService
 	$(STRIP) $@
