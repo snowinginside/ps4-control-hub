@@ -27,6 +27,7 @@
 #include "notify.h"
 #include "ps4/cheat.h" /* app_info_t, sceKernelGetAppInfo */
 #include "system.h"
+#include "playtime.h"
 
 #define PORT 9095
 #define CHEAT_PORT 9096
@@ -62,6 +63,12 @@ static void running_game(uint32_t *cusa, uint32_t *game_pid) {
         }
     }
     free(buf);
+}
+
+static uint32_t current_game(void) {
+    uint32_t cusa = 0, pid = 0;
+    running_game(&cusa, &pid);
+    return cusa;
 }
 
 static int open_server(uint16_t port) {
@@ -128,6 +135,7 @@ static void answer(int client) {
             }
         } else if (request[0] == 'P') {
             response[1] = 0x50575221u;
+            playtime_save();
             response[2] = (uint32_t)power_action((char)request[1]);
         } else if (request[0] == 'D') {
             response[1] = 0x44534B53u;
@@ -166,6 +174,7 @@ static void close_servers(int *servers) {
 static void serve(int status_server) {
     static const uint16_t ports[2] = {PORT, CHEAT_PORT};
     int servers[2] = {status_server, -1};
+    time_t active = monotonic_seconds();
 
     for (;;) {
         fd_set readable;
@@ -182,13 +191,19 @@ static void serve(int status_server) {
             continue;
         }
 
-        struct timeval idle = {60, 0};
-        int ready = select(highest + 1, &readable, 0, 0, &idle);
+        playtime_tick(current_game);
+
+        struct timeval wait = {PLAY_STEP, 0};
+        int ready = select(highest + 1, &readable, 0, 0, &wait);
         if (ready < 0 && errno == EINTR) continue;
         if (ready <= 0) {
-            close_servers(servers);
+            if (ready < 0 || monotonic_seconds() - active >= 60) {
+                close_servers(servers);
+                active = monotonic_seconds();
+            }
             continue;
         }
+        active = monotonic_seconds();
 
         for (int i = 0; i < 2; i++) {
             if (servers[i] < 0 || !FD_ISSET(servers[i], &readable)) continue;
@@ -217,6 +232,7 @@ int main(void) {
      * teilen sich alle Payloads einen Prozess, also weder setsid() noch
      * Signal-Handler ändern (MSG_NOSIGNAL reicht für abgebrochene Verbindungen).
      */
+    playtime_load();
     NOTIFY("PS Control Dienst laeuft");
     serve(server);
     return 0;
