@@ -3,9 +3,11 @@
  * Anfrage: 12 Bytes. Antwort: 4 x uint32 (0xFFAABBCC, Grad Celsius, 0, 0).
  */
 #include <errno.h>
+#include <signal.h>
 #include <stdint.h>
 #include <unistd.h>
 #include <netinet/in.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 
@@ -15,34 +17,9 @@
 
 int sceKernelGetCpuTemperature(int *);
 
-static void serve(int server) {
-    for (;;) {
-        int client = accept(server, 0, 0);
-        if (client < 0) {
-            if (errno == EINTR) continue;
-            return; /* z.B. nach Ruhemodus: Dienst beenden, neu senden */
-        }
-
-        struct timeval timeout = {2, 0};
-        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-
-        uint8_t request[12];
-        if (recv(client, request, sizeof(request), MSG_WAITALL) == sizeof(request)) {
-            int temp = 0;
-            if (sceKernelGetCpuTemperature(&temp) != 0) temp = 0;
-            uint32_t response[4] = {0xFFAABBCCu, (uint32_t)temp, 0, 0};
-            send(client, response, sizeof(response), MSG_NOSIGNAL);
-        }
-        close(client);
-    }
-}
-
-int main(void) {
+static int open_server(void) {
     int server = socket(AF_INET, SOCK_STREAM, 0);
-    if (server < 0) {
-        NOTIFY("Temp-Sensor: kein Socket (%d)", errno);
-        return 1;
-    }
+    if (server < 0) return -1;
 
     int yes = 1;
     setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
@@ -55,9 +32,64 @@ int main(void) {
     address.sin_addr.s_addr = htonl(INADDR_ANY);
 
     if (bind(server, (struct sockaddr *)&address, sizeof(address)) < 0 ||
-        listen(server, 4) < 0) {
-        NOTIFY("Temp-Sensor: Port %d belegt, laeuft er schon?", PORT);
+        listen(server, 8) < 0) {
         close(server);
+        return -1;
+    }
+    return server;
+}
+
+static void answer(int client) {
+    struct timeval timeout = {2, 0};
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+
+    uint8_t request[12];
+    if (recv(client, request, sizeof(request), MSG_WAITALL) == sizeof(request)) {
+        int temp = 0;
+        if (sceKernelGetCpuTemperature(&temp) != 0) temp = 0;
+        uint32_t response[4] = {0xFFAABBCCu, (uint32_t)temp, 0, 0};
+        send(client, response, sizeof(response), MSG_NOSIGNAL);
+    }
+    close(client);
+}
+
+/*
+ * Läuft dauerhaft. Nach Netzwerkabbrüchen (WLAN-Wechsel, Ruhemodus) kann der
+ * Lausch-Socket tot sein, ohne dass accept() etwas meldet. Deshalb wird er bei
+ * Fehlern und nach einer Minute ohne Anfrage neu geöffnet.
+ */
+static void serve(int server) {
+    for (;;) {
+        if (server < 0) {
+            sleep(3);
+            server = open_server();
+            continue;
+        }
+
+        fd_set readable;
+        FD_ZERO(&readable);
+        FD_SET(server, &readable);
+        struct timeval idle = {60, 0};
+        int ready = select(server + 1, &readable, 0, 0, &idle);
+        if (ready < 0 && errno == EINTR) continue;
+
+        int client = ready > 0 ? accept(server, 0, 0) : -1;
+        if (client >= 0) {
+            answer(client);
+        } else if (ready > 0 && (errno == EINTR || errno == ECONNABORTED)) {
+            continue; /* Anfrage schon wieder weg, Dienst läuft weiter */
+        } else {
+            close(server);
+            server = -1;
+        }
+    }
+}
+
+int main(void) {
+    int server = open_server();
+    if (server < 0) {
+        NOTIFY("Temp-Sensor: Port %d belegt, laeuft er schon?", PORT);
         return 1;
     }
 
@@ -69,8 +101,10 @@ int main(void) {
         return 1;
     }
     if (pid == 0) {
+        setsid(); /* unabhängig vom Payload-Loader weiterlaufen */
+        signal(SIGHUP, SIG_IGN);
+        signal(SIGPIPE, SIG_IGN);
         serve(server);
-        close(server);
         _exit(0);
     }
 
