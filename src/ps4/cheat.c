@@ -7,7 +7,7 @@
  *   <Offset hex> <AN-Bytes hex> <AUS-Bytes hex>     (je Patch eine Zeile)
  * Antwort: "OK <geschrieben>" oder "ERR <Grund>".
  *
- * Geschrieben wird nur, wenn an jeder Stelle bereits die AN- oder die
+ * Geschrieben wird nur, wenn an den Code-Stellen bereits die AN- oder die
  * AUS-Bytes stehen. So wird ein Cheat für die falsche Spielversion abgelehnt.
  */
 #include <errno.h>
@@ -100,6 +100,15 @@ static size_t parse_hex(const char *text, uint8_t *out) {
     return len / 2;
 }
 
+/* Echte Code-Stelle: ändert vorhandene Bytes, die sich prüfen lassen. */
+static int is_code(const patch_t *p) {
+    if (!memcmp(p->on, p->off, p->len)) return 0;
+    for (size_t i = 0; i < p->len; i++) {
+        if (p->off[i]) return 1;
+    }
+    return 0;
+}
+
 static void reply(int client, const char *text) {
     send(client, text, strlen(text), MSG_NOSIGNAL);
 }
@@ -161,28 +170,50 @@ static void handle(int client) {
         return;
     }
 
-    /* Erst alles prüfen, dann erst schreiben. */
+    /*
+     * Erst alles prüfen, dann erst schreiben. Master Codes enthalten auch reine
+     * Datenwerte (AN == AUS) und freie Bereiche für neuen Code (AUS nur Nullen).
+     * Deren Inhalt ist zur Laufzeit beliebig. Passt mindestens eine echte
+     * Code-Stelle, ist die Spielversion bestätigt und diese dürfen abweichen.
+     */
     uint8_t current[MAX_LEN];
+    int verified = 0, unknown = 0;
     for (int i = 0; i < count; i++) {
         patch_t *p = &patches[i];
         if (mdbg_copyout(pid, base + p->offset, current, p->len)) {
             reply(client, "ERR Speicher nicht lesbar\n");
             return;
         }
-        if (memcmp(current, p->on, p->len) && memcmp(current, p->off, p->len)) {
-            reply(client, "ERR Bytes passen nicht zur Spielversion\n");
-            return;
+        int matches = !memcmp(current, p->on, p->len) || !memcmp(current, p->off, p->len);
+        if (is_code(p)) {
+            if (!matches) {
+                reply(client, "ERR Bytes passen nicht zur Spielversion\n");
+                return;
+            }
+            verified++;
+        } else if (!matches) {
+            unknown++;
         }
     }
+    if (unknown && !verified) {
+        reply(client, "ERR Bytes passen nicht zur Spielversion\n");
+        return;
+    }
 
-    for (int i = 0; i < count; i++) {
-        patch_t *p = &patches[i];
-        const uint8_t *wanted = enable ? p->on : p->off;
-        if (mdbg_copyin(pid, wanted, base + p->offset, p->len) ||
-            mdbg_copyout(pid, base + p->offset, current, p->len) ||
-            memcmp(current, wanted, p->len)) {
-            reply(client, "ERR Schreiben fehlgeschlagen\n");
-            return;
+    /* An: erst Daten und neuer Code, dann die Sprünge dorthin. Aus: umgekehrt. */
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < count; i++) {
+            patch_t *p = &patches[i];
+            if (is_code(p) != (enable ? pass == 1 : pass == 0)) continue;
+            const uint8_t *wanted = enable ? p->on : p->off;
+            if (mdbg_copyin(pid, wanted, base + p->offset, p->len) ||
+                mdbg_copyout(pid, base + p->offset, current, p->len) ||
+                memcmp(current, wanted, p->len)) {
+                /* Reine Datenwerte darf das Spiel sofort wieder ändern. */
+                if (!memcmp(p->on, p->off, p->len)) continue;
+                reply(client, "ERR Schreiben fehlgeschlagen\n");
+                return;
+            }
         }
     }
 
