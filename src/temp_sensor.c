@@ -1,20 +1,67 @@
 /*
  * Kleiner Dienst auf Port 9095, der die CPU-Temperatur liefert.
- * Anfrage: 12 Bytes. Antwort: 4 x uint32 (0xFFAABBCC, Grad Celsius, 0, 0).
+ * Anfrage: 12 Bytes. Antwort: 4 x uint32
+ *   0xFFAABBCC, Grad Celsius, CUSA-Nummer des laufenden Spiels (0 = keins),
+ *   Prozess-ID des Spiels (0xFFFFFFFF = keins, 0 = nicht feststellbar).
  */
 #include <errno.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #include <netinet/in.h>
 #include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/sysctl.h>
 #include <sys/time.h>
+#include <sys/types.h>
+#include <sys/user.h>
 
 #include "notify.h"
 
 #define PORT 9095
 
 int sceKernelGetCpuTemperature(int *);
+
+typedef struct app_info {
+    uint32_t app_id;
+    uint64_t unknown1;
+    char title_id[14];
+    char unknown2[0x3c];
+} app_info_t;
+
+int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
+
+/* Sucht den Prozess eines Spiels (Titel-ID CUSAxxxxx), bevorzugt eboot.bin. */
+static void running_game(uint32_t *cusa, uint32_t *game_pid) {
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
+    size_t size = 0;
+
+    *cusa = 0;
+    *game_pid = 0;
+    if (sysctl(mib, 4, NULL, &size, NULL, 0)) return;
+    size += size / 8;
+    char *buf = malloc(size);
+    if (!buf) return;
+
+    if (!sysctl(mib, 4, buf, &size, NULL, 0)) {
+        *game_pid = 0xFFFFFFFFu;
+        for (char *ptr = buf; ptr < buf + size;) {
+            struct kinfo_proc *ki = (struct kinfo_proc *)ptr;
+            if (ki->ki_structsize <= 0) break;
+            ptr += ki->ki_structsize;
+
+            app_info_t info;
+            memset(&info, 0, sizeof(info));
+            if (sceKernelGetAppInfo(ki->ki_pid, &info) ||
+                strncmp(info.title_id, "CUSA", 4)) continue;
+            *cusa = (uint32_t)strtoul(info.title_id + 4, NULL, 10);
+            *game_pid = (uint32_t)ki->ki_pid;
+            if (!strcmp(ki->ki_comm, "eboot.bin")) break;
+        }
+    }
+    free(buf);
+}
 
 static int open_server(void) {
     int server = socket(AF_INET, SOCK_STREAM, 0);
@@ -48,6 +95,7 @@ static void answer(int client) {
         int temp = 0;
         if (sceKernelGetCpuTemperature(&temp) != 0) temp = 0;
         uint32_t response[4] = {0xFFAABBCCu, (uint32_t)temp, 0, 0};
+        running_game(&response[2], &response[3]);
         send(client, response, sizeof(response), MSG_NOSIGNAL);
     }
     close(client);
