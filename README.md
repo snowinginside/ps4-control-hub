@@ -16,3 +16,7 @@ Bauen: `make PS4_PAYLOAD_SDK=/pfad/zum/sdk`
 Quelle `src/ps4/cheat.h`, Teil von `ps4debug.bin`. Schreibt GoldHEN-JSON-Cheats in das laufende Spiel, aber nur wenn die vorhandenen Bytes zum Cheat passen. Cheats mit `section`-Angabe werden nicht unterstützt. Die Dienste haben keine Anmeldung: nur im eigenen Heimnetz verwenden.
 
 Konsolenspezifischer Code liegt in `src/ps4/` (später `src/ps5/`).
+
+## Updates aus anderen Repos
+
+Die Action `update-mirror.yml` prüft alle sechs Stunden die Quellen in `updates/sources.json` und schreibt `updates/manifest.json` (Version, Link, SHA-256). Die App liest diese Liste. Erlaubt die Lizenz einer Quelle das Weitergeben, liegt eine Kopie als Release `mirror-<id>` in diesem Repo, sonst zeigt der Link auf das Original.

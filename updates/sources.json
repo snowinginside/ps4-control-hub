@@ -1,0 +1,7 @@
+[
+  {"id": "goldhen", "repo": "GoldHEN/GoldHEN", "ext": ".bin", "prereleases": true},
+  {"id": "vcfg", "repo": "vcfg-labs/vcfg", "ext": ".pkg"},
+  {"id": "webrte", "repo": "ps4-payloads/WebRTE", "ext": ".bin", "keyword": "webrte"},
+  {"id": "app2usb", "repo": "Scene-Collective/ps4-app2usb", "ext": ".bin", "keyword": "app2usb"},
+  {"id": "orbis", "repo": "OSM-Made/Orbis-Toolbox", "ext": ".bin", "keyword": "orbis"}
+]

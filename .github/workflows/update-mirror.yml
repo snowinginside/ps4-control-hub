@@ -1,0 +1,33 @@
+name: Updates aus anderen Repos holen
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  push:
+    branches: [ main ]
+    paths: [ 'updates/sources.json', 'tools/update_mirror.py', '.github/workflows/update-mirror.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: update-mirror
+
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Quellen prüfen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/update_mirror.py
+
+      - name: Liste committen
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add updates/manifest.json
+          git diff --staged --quiet || git commit -m "Update-Liste aktualisiert"
+          git pull -q --rebase && git push
