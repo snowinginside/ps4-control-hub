@@ -3,7 +3,6 @@
  * Anfrage: 12 Bytes. Antwort: 4 x uint32 (0xFFAABBCC, Grad Celsius, 0, 0).
  */
 #include <errno.h>
-#include <signal.h>
 #include <stdint.h>
 #include <unistd.h>
 #include <netinet/in.h>
@@ -93,22 +92,13 @@ int main(void) {
         return 1;
     }
 
-    /* Eigener Prozess, damit der Payload-Loader nicht blockiert wird. */
-    pid_t pid = fork();
-    if (pid < 0) {
-        NOTIFY("Temp-Sensor: Start fehlgeschlagen (%d)", errno);
-        close(server);
-        return 1;
-    }
-    if (pid == 0) {
-        setsid(); /* unabhängig vom Payload-Loader weiterlaufen */
-        signal(SIGHUP, SIG_IGN);
-        signal(SIGPIPE, SIG_IGN);
-        serve(server);
-        _exit(0);
-    }
-
-    close(server);
+    /*
+     * Bewusst ohne fork(): der abgespaltene Prozess wurde auf der PS4 wieder
+     * beendet. Der Sensor bleibt deshalb im Thread des Payload-Laders. Dort
+     * teilen sich alle Payloads einen Prozess, also weder setsid() noch
+     * Signal-Handler ändern (MSG_NOSIGNAL reicht für abgebrochene Verbindungen).
+     */
     NOTIFY("Temp-Sensor laeuft auf Port %d", PORT);
+    serve(server);
     return 0;
 }
