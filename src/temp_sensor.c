@@ -1,6 +1,8 @@
 /*
  * Kleiner Dienst auf Port 9095, der die CPU-Temperatur liefert.
- * Anfrage: 12 Bytes. Antwort: 4 x uint32
+ * Anfrage: 12 Bytes. Beginnt sie mit 'L', folgt die Titel-ID eines Spiels, das
+ * gestartet werden soll; Antwort dann 0xFFAABBCC, 0x4C4E4348, Rückgabecode, 0.
+ * Sonst (Statusabfrage) ist die Antwort: 4 x uint32
  *   0xFFAABBCC, Grad Celsius, CUSA-Nummer des laufenden Spiels (0 = keins),
  *   Prozess-ID des Spiels (0xFFFFFFFF = keins, 0 = nicht feststellbar).
  */
@@ -17,6 +19,7 @@
 #include <sys/types.h>
 #include <sys/user.h>
 
+#include "launch.h"
 #include "notify.h"
 
 #define PORT 9095
@@ -92,10 +95,20 @@ static void answer(int client) {
 
     uint8_t request[12];
     if (recv(client, request, sizeof(request), MSG_WAITALL) == sizeof(request)) {
-        int temp = 0;
-        if (sceKernelGetCpuTemperature(&temp) != 0) temp = 0;
-        uint32_t response[4] = {0xFFAABBCCu, (uint32_t)temp, 0, 0};
-        running_game(&response[2], &response[3]);
+        uint32_t response[4] = {0xFFAABBCCu, 0, 0, 0};
+        if (request[0] == 'L') {
+            char title_id[10] = {0};
+            memcpy(title_id, request + 1, 9);
+            if (valid_title_id(title_id)) {
+                response[1] = 0x4C4E4348u;
+                response[2] = (uint32_t)launch_title(title_id);
+            }
+        } else {
+            int temp = 0;
+            if (sceKernelGetCpuTemperature(&temp) != 0) temp = 0;
+            response[1] = (uint32_t)temp;
+            running_game(&response[2], &response[3]);
+        }
         send(client, response, sizeof(response), MSG_NOSIGNAL);
     }
     close(client);
