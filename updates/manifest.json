@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "items": {
+    "goldhen": {
+      "version": "2.4b18",
+      "file": "GoldHEN_v2.4b18.7z",
+      "size": 258065,
+      "sha256": "d0c84c79f65df5afc79a00c578f33ab1aa70aeb9c205f1e789895dc7d4fca38d",
+      "source": "https://github.com/GoldHEN/GoldHEN",
+      "upstream": "https://github.com/GoldHEN/GoldHEN/releases/download/2.4b18/GoldHEN_v2.4b18.7z",
+      "license": null,
+      "mirrored": false,
+      "url": "https://github.com/GoldHEN/GoldHEN/releases/download/2.4b18/GoldHEN_v2.4b18.7z"
+    },
+    "vcfg": {
+      "version": "v2.37",
+      "file": "VCFG_v2.37.pkg",
+      "size": 19791872,
+      "sha256": "176d615152219556cea04c73a956edc78ded42d827c629f0f9c8c8b8af6ce506",
+      "source": "https://github.com/vcfg-labs/vcfg",
+      "upstream": "https://github.com/vcfg-labs/vcfg/releases/download/v2.37/VCFG_v2.37.pkg",
+      "license": "MIT",
+      "mirrored": true,
+      "url": "https://github.com/snowinginside/ps4-control-hub/releases/download/mirror-vcfg/VCFG_v2.37.pkg"
+    }
+  }
+}
