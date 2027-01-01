@@ -1,5 +1,6 @@
 /*
- * Kleiner Dienst auf Port 9095, der die CPU-Temperatur liefert.
+ * Der Dienst der App (payloads/ps4debug.bin). Port 9096: Cheats (ps4/cheat.h).
+ * Port 9095: Temperatur, laufendes Spiel, Starten und Beenden.
  * Anfrage: 12 Bytes. Beginnt sie mit 'L', folgt die Titel-ID eines Spiels, das
  * gestartet werden soll; Antwort dann 0xFFAABBCC, 0x4C4E4348, Rückgabecode, 0.
  * Beginnt sie mit 'K', wird dieses Spiel beendet: 0xFFAABBCC, 0x4B494C4C, Code, 0.
@@ -22,19 +23,12 @@
 
 #include "launch.h"
 #include "notify.h"
+#include "ps4/cheat.h" /* app_info_t, sceKernelGetAppInfo */
 
 #define PORT 9095
+#define CHEAT_PORT 9096
 
 int sceKernelGetCpuTemperature(int *);
-
-typedef struct app_info {
-    uint32_t app_id;
-    uint64_t unknown1;
-    char title_id[14];
-    char unknown2[0x3c];
-} app_info_t;
-
-int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
 
 /* Sucht den Prozess eines Spiels (Titel-ID CUSAxxxxx), bevorzugt eboot.bin. */
 static void running_game(uint32_t *cusa, uint32_t *game_pid) {
@@ -67,7 +61,7 @@ static void running_game(uint32_t *cusa, uint32_t *game_pid) {
     free(buf);
 }
 
-static int open_server(void) {
+static int open_server(uint16_t port) {
     int server = socket(AF_INET, SOCK_STREAM, 0);
     if (server < 0) return -1;
 
@@ -78,7 +72,7 @@ static int open_server(void) {
     memset(&address, 0, sizeof(address));
     address.sin_len = sizeof(address);
     address.sin_family = AF_INET;
-    address.sin_port = htons(PORT);
+    address.sin_port = htons(port);
     address.sin_addr.s_addr = htonl(INADDR_ANY);
 
     if (bind(server, (struct sockaddr *)&address, sizeof(address)) < 0 ||
@@ -140,42 +134,71 @@ static void answer(int client) {
     close(client);
 }
 
+static void answer_cheat(int client) {
+    struct timeval timeout = {3, 0};
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    cheat_handle(client);
+    close(client);
+}
+
+static void close_servers(int *servers) {
+    for (int i = 0; i < 2; i++) {
+        if (servers[i] >= 0) close(servers[i]);
+        servers[i] = -1;
+    }
+}
+
 /*
- * Läuft dauerhaft. Nach Netzwerkabbrüchen (WLAN-Wechsel, Ruhemodus) kann der
- * Lausch-Socket tot sein, ohne dass accept() etwas meldet. Deshalb wird er bei
- * Fehlern und nach einer Minute ohne Anfrage neu geöffnet.
+ * Läuft dauerhaft. Nach Netzwerkabbrüchen (WLAN-Wechsel, Ruhemodus) können die
+ * Lausch-Sockets tot sein, ohne dass accept() etwas meldet. Deshalb werden sie
+ * bei Fehlern und nach einer Minute ohne Anfrage neu geöffnet.
  */
-static void serve(int server) {
+static void serve(int status_server) {
+    static const uint16_t ports[2] = {PORT, CHEAT_PORT};
+    int servers[2] = {status_server, -1};
+
     for (;;) {
-        if (server < 0) {
+        fd_set readable;
+        FD_ZERO(&readable);
+        int highest = -1;
+        for (int i = 0; i < 2; i++) {
+            if (servers[i] < 0) servers[i] = open_server(ports[i]);
+            if (servers[i] < 0) continue;
+            FD_SET(servers[i], &readable);
+            if (servers[i] > highest) highest = servers[i];
+        }
+        if (highest < 0) {
             sleep(3);
-            server = open_server();
             continue;
         }
 
-        fd_set readable;
-        FD_ZERO(&readable);
-        FD_SET(server, &readable);
         struct timeval idle = {60, 0};
-        int ready = select(server + 1, &readable, 0, 0, &idle);
+        int ready = select(highest + 1, &readable, 0, 0, &idle);
         if (ready < 0 && errno == EINTR) continue;
+        if (ready <= 0) {
+            close_servers(servers);
+            continue;
+        }
 
-        int client = ready > 0 ? accept(server, 0, 0) : -1;
-        if (client >= 0) {
-            answer(client);
-        } else if (ready > 0 && (errno == EINTR || errno == ECONNABORTED)) {
-            continue; /* Anfrage schon wieder weg, Dienst läuft weiter */
-        } else {
-            close(server);
-            server = -1;
+        for (int i = 0; i < 2; i++) {
+            if (servers[i] < 0 || !FD_ISSET(servers[i], &readable)) continue;
+            int client = accept(servers[i], 0, 0);
+            if (client >= 0) {
+                if (i == 0) answer(client);
+                else answer_cheat(client);
+            } else if (errno != EINTR && errno != ECONNABORTED) {
+                close(servers[i]);
+                servers[i] = -1;
+            }
         }
     }
 }
 
 int main(void) {
-    int server = open_server();
+    int server = open_server(PORT);
     if (server < 0) {
-        NOTIFY("Temp-Sensor: Port %d belegt, laeuft er schon?", PORT);
+        NOTIFY("PS Control Dienst: Port %d belegt, laeuft er schon?", PORT);
         return 1;
     }
 
@@ -185,7 +208,7 @@ int main(void) {
      * teilen sich alle Payloads einen Prozess, also weder setsid() noch
      * Signal-Handler ändern (MSG_NOSIGNAL reicht für abgebrochene Verbindungen).
      */
-    NOTIFY("Temp-Sensor laeuft auf Port %d", PORT);
+    NOTIFY("PS Control Dienst laeuft");
     serve(server);
     return 0;
 }

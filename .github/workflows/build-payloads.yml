@@ -38,6 +38,6 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add payloads/*.bin payloads/ps4/*.bin
+          git add payloads/*.bin
           git diff --staged --quiet || git commit -m "Payloads neu gebaut"
           git push

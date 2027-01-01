@@ -1,5 +1,5 @@
 /*
- * Cheat-Dienst für PS4 (GoldHEN), Port 9096.
+ * Cheats für PS4 (GoldHEN), Port 9096. Teil des Dienstes in temp_sensor.c.
  * Schreibt Patches aus GoldHEN-JSON-Cheats in das laufende Spiel.
  *
  * Anfrage (Text):
@@ -10,6 +10,8 @@
  * Geschrieben wird nur, wenn an den Code-Stellen bereits die AN- oder die
  * AUS-Bytes stehen. So wird ein Cheat für die falsche Spielversion abgelehnt.
  */
+#pragma once
+
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -26,9 +28,6 @@
 #include <ps4/kernel.h>
 #include <ps4/mdbg.h>
 
-#include "../notify.h"
-
-#define PORT 9096
 #define MAX_PATCHES 64
 #define MAX_LEN 256
 #define REQUEST_MAX (MAX_PATCHES * (MAX_LEN * 4 + 32) + 128)
@@ -113,7 +112,7 @@ static void reply(int client, const char *text) {
     send(client, text, strlen(text), MSG_NOSIGNAL);
 }
 
-static void handle(int client) {
+static void cheat_handle(int client) {
     size_t used = 0;
     int lines = 0, expected = 1;
     char title[16], process[32];
@@ -220,59 +219,4 @@ static void handle(int client) {
     char ok[32];
     snprintf(ok, sizeof(ok), "OK %d\n", count);
     reply(client, ok);
-}
-
-static void serve(int server) {
-    for (;;) {
-        int client = accept(server, 0, 0);
-        if (client < 0) {
-            if (errno == EINTR) continue;
-            return; /* z.B. nach Ruhemodus: Dienst beenden, neu senden */
-        }
-        struct timeval timeout = {3, 0};
-        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-        handle(client);
-        close(client);
-    }
-}
-
-int main(void) {
-    int server = socket(AF_INET, SOCK_STREAM, 0);
-    if (server < 0) {
-        NOTIFY("Cheat-Dienst: kein Socket (%d)", errno);
-        return 1;
-    }
-
-    int yes = 1;
-    setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
-
-    struct sockaddr_in address;
-    memset(&address, 0, sizeof(address));
-    address.sin_len = sizeof(address);
-    address.sin_family = AF_INET;
-    address.sin_port = htons(PORT);
-    address.sin_addr.s_addr = htonl(INADDR_ANY);
-
-    if (bind(server, (struct sockaddr *)&address, sizeof(address)) < 0 ||
-        listen(server, 4) < 0) {
-        NOTIFY("Cheat-Dienst: Port %d belegt, laeuft er schon?", PORT);
-        close(server);
-        return 1;
-    }
-
-    pid_t pid = fork();
-    if (pid < 0) {
-        NOTIFY("Cheat-Dienst: Start fehlgeschlagen (%d)", errno);
-        close(server);
-        return 1;
-    }
-    if (pid == 0) {
-        serve(server);
-        close(server);
-        _exit(0);
-    }
-
-    close(server);
-    NOTIFY("Cheat-Dienst laeuft auf Port %d", PORT);
-    return 0;
 }
