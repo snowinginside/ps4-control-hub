@@ -36,7 +36,7 @@ jobs:
 
       - name: Compile Universal OpenOrbis Fan & Temp Sensor Payloads
         run: |
-          # 1. Lüfter-Zieltemperatur via dynamischem dlsym aus libkernel.sprx (Alle FW 5.05 - 12.xx+)
+          # 1. Lüfter-Zieltemperatur via dynamischem dlsym aus libkernel.sprx (Alle FW 5.05 - 14.xx+)
           cat << 'EOF' > src/fan_threshold.c
           #include <stdint.h>
           #include <orbis/libkernel.h>
@@ -60,68 +60,99 @@ jobs:
               }
               return 0;
           }
+
+          void _start(void) {
+              main();
+          }
           EOF
 
-          # 2. Live APU-Temperatur Sensor via dynamischem dlsym auf Port 744 (Alle FW 5.05 - 12.xx+)
+          # 2. Live APU-Temperatur Sensor via dynamischem dlsym auf Port 744 (Alle FW 5.05 - 14.xx+)
           cat << 'EOF' > src/temp_sensor.c
           #include <stdint.h>
-          #include <string.h>
-          #include <unistd.h>
-          #include <sys/socket.h>
-          #include <netinet/in.h>
           #include <orbis/libkernel.h>
+
+          struct ps4_sockaddr_in {
+              uint8_t sin_len;
+              uint8_t sin_family;
+              uint16_t sin_port;
+              uint32_t sin_addr;
+              char sin_zero[8];
+          };
 
           int main(void) {
               int lib = sceKernelLoadStartModule("libkernel.sprx", 0, 0, 0, 0, 0);
-              int (*fnGetCpuTemp)(int*) = 0;
-              if (lib >= 0) {
-                  sceKernelDlsym(lib, "sceKernelGetCpuTemperature", (void**)&fnGetCpuTemp);
-              }
+              if (lib < 0) return 1;
 
-              int srv = socket(AF_INET, SOCK_STREAM, 0);
+              int (*fnGetCpuTemp)(int*) = 0;
+              int (*fnSocket)(int, int, int) = 0;
+              int (*fnSetsockopt)(int, int, int, const void*, uint32_t) = 0;
+              int (*fnBind)(int, const void*, uint32_t) = 0;
+              int (*fnListen)(int, int) = 0;
+              int (*fnAccept)(int, void*, void*) = 0;
+              long (*fnRead)(int, void*, unsigned long) = 0;
+              long (*fnWrite)(int, const void*, unsigned long) = 0;
+              int (*fnClose)(int) = 0;
+
+              sceKernelDlsym(lib, "sceKernelGetCpuTemperature", (void**)&fnGetCpuTemp);
+              sceKernelDlsym(lib, "socket", (void**)&fnSocket);
+              sceKernelDlsym(lib, "setsockopt", (void**)&fnSetsockopt);
+              sceKernelDlsym(lib, "bind", (void**)&fnBind);
+              sceKernelDlsym(lib, "listen", (void**)&fnListen);
+              sceKernelDlsym(lib, "accept", (void**)&fnAccept);
+              sceKernelDlsym(lib, "read", (void**)&fnRead);
+              sceKernelDlsym(lib, "write", (void**)&fnWrite);
+              sceKernelDlsym(lib, "close", (void**)&fnClose);
+
+              if (!fnSocket || !fnBind || !fnListen || !fnAccept) return 1;
+
+              int srv = fnSocket(2, 1, 0); // AF_INET=2, SOCK_STREAM=1
               if (srv < 0) return 1;
 
               int opt = 1;
-              setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+              if (fnSetsockopt) fnSetsockopt(srv, 0xffff, 0x0004, &opt, sizeof(opt));
 
-              struct sockaddr_in addr;
-              memset(&addr, 0, sizeof(addr));
-              addr.sin_family = AF_INET;
-              addr.sin_addr.s_addr = INADDR_ANY;
-              addr.sin_port = htons(744);
+              struct ps4_sockaddr_in addr;
+              uint8_t *p = (uint8_t*)&addr;
+              for (unsigned int i = 0; i < sizeof(addr); i++) p[i] = 0;
+              addr.sin_len = sizeof(addr);
+              addr.sin_family = 2; // AF_INET
+              addr.sin_port = (uint16_t)((744 >> 8) | ((744 & 0xff) << 8)); // htons(744)
+              addr.sin_addr = 0;
 
-              if (bind(srv, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
-                  close(srv);
+              if (fnBind(srv, &addr, sizeof(addr)) < 0) {
+                  if (fnClose) fnClose(srv);
                   return 1;
               }
-              listen(srv, 4);
+              fnListen(srv, 4);
 
               while (1) {
-                  int client = accept(srv, NULL, NULL);
+                  int client = fnAccept(srv, 0, 0);
                   if (client >= 0) {
-                      uint32_t req[3] = {0};
-                      read(client, req, sizeof(req));
+                      uint32_t req[3] = {0, 0, 0};
+                      if (fnRead) fnRead(client, req, sizeof(req));
                       int cpuTemp = 0;
-                      if (fnGetCpuTemp) {
-                          fnGetCpuTemp(&cpuTemp);
-                      }
+                      if (fnGetCpuTemp) fnGetCpuTemp(&cpuTemp);
                       uint32_t resp[4] = { 0xFFAABBCC, (uint32_t)cpuTemp, 0, 0 };
-                      write(client, resp, sizeof(resp));
-                      close(client);
+                      if (fnWrite) fnWrite(client, resp, sizeof(resp));
+                      if (fnClose) fnClose(client);
                   }
               }
               return 0;
+          }
+
+          void _start(void) {
+              main();
           }
           EOF
 
           CRT_OBJ=$(find "$OO_PS4_TOOLCHAIN" -name "crtlib.o" | head -n 1)
           LINKER_SCRIPT=$(find "$OO_PS4_TOOLCHAIN" -name "link.x" | head -n 1)
 
-          clang --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -I"$OO_PS4_TOOLCHAIN/include" -c src/fan_threshold.c -o src/fan_threshold.o
+          clang --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -fno-builtin -I"$OO_PS4_TOOLCHAIN/include" -c src/fan_threshold.c -o src/fan_threshold.o
           ld.lld -m elf_x86_64 -pie --script "$LINKER_SCRIPT" --eh-frame-hdr -o src/fan_threshold.elf "$CRT_OBJ" src/fan_threshold.o -L"$OO_PS4_TOOLCHAIN/lib" -lkernel
           llvm-objcopy -O binary src/fan_threshold.elf payloads/fan-threshold.bin
 
-          clang --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -I"$OO_PS4_TOOLCHAIN/include" -c src/temp_sensor.c -o src/temp_sensor.o
+          clang --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -fno-builtin -I"$OO_PS4_TOOLCHAIN/include" -c src/temp_sensor.c -o src/temp_sensor.o
           ld.lld -m elf_x86_64 -pie --script "$LINKER_SCRIPT" --eh-frame-hdr -o src/temp_sensor.elf "$CRT_OBJ" src/temp_sensor.o -L"$OO_PS4_TOOLCHAIN/lib" -lkernel
           llvm-objcopy -O binary src/temp_sensor.elf payloads/ps4debug.bin
 
