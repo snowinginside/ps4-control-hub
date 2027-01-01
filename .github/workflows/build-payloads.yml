@@ -19,11 +19,19 @@ jobs:
       - name: Install Clang, LLD & OpenOrbis PS4 Toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld wget tar
+          sudo apt-get install -y clang lld wget unzip tar curl jq
           mkdir -p $HOME/openorbis
-          wget -q https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.3/OpenOrbis-PS4-Toolchain-v0.5.3.tar.gz -O /tmp/oo.tar.gz
-          tar -xzf /tmp/oo.tar.gz -C $HOME/openorbis
-          echo "OO_PS4_TOOLCHAIN=$HOME/openorbis" >> $GITHUB_ENV
+          DL_URL=$(curl -s https://api.github.com/repos/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest | jq -r '.assets[] | select(.name | test("linux|ubuntu|toolchain"; "i")) | .browser_download_url' | head -n 1)
+          echo "Downloading OpenOrbis from: $DL_URL"
+          wget -q "$DL_URL" -O /tmp/oo_archive
+          if file /tmp/oo_archive | grep -q "Zip"; then
+            unzip -q /tmp/oo_archive -d $HOME/openorbis
+          else
+            tar -xzf /tmp/oo_archive -C $HOME/openorbis
+          fi
+          # Falls ein Unterordner entpackt wurde, nach oben verschieben
+          SUBDIR=$(find $HOME/openorbis -maxdepth 2 -name "include" -type d | head -n 1 | xargs dirname)
+          echo "OO_PS4_TOOLCHAIN=$SUBDIR" >> $GITHUB_ENV
 
       - name: Compile Native PS4 Fan Threshold & Temp Sensor Payloads
         run: |
