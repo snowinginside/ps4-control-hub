@@ -22,6 +22,17 @@
       "license": "MIT",
       "mirrored": true,
       "url": "https://github.com/snowinginside/ps4-control-hub/releases/download/mirror-vcfg/VCFG_v2.37.pkg"
+    },
+    "webrte": {
+      "version": "webrte-1.01",
+      "file": "webrte.bin",
+      "size": 72520,
+      "sha256": "6366b1b8e4a28067d873088ebc55db6780d24021f86af5c9c9522e6ac7455947",
+      "source": "https://github.com/EchoStretch/WebRTE",
+      "upstream": "https://github.com/EchoStretch/WebRTE/releases/download/webrte-1.01/webrte.bin",
+      "license": "GPL-3.0",
+      "mirrored": true,
+      "url": "https://github.com/snowinginside/ps4-control-hub/releases/download/mirror-webrte/webrte.bin"
     }
   }
 }
