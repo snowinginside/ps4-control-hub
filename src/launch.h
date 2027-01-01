@@ -1,5 +1,5 @@
 /*
- * Spiele starten. Nach dem Vorbild des Payloads von HEN Companion
+ * Spiele starten und beenden. Nach dem Vorbild des Payloads von HEN Companion
  * (https://github.com/iPedriNNz/Hen-Companion), MIT-Lizenz,
  * Copyright (c) 2026 Pedro Luiz Ferreira Vidal Cipriano. Siehe THIRD_PARTY.md.
  */
@@ -24,6 +24,9 @@ int sceUserServiceGetLoginUserIdList(login_user_list_t *list);
 int sceUserServiceGetInitialUser(int32_t *user_id);
 int32_t sceLncUtilLaunchApp(const char *title_id, const char *argv[], lnc_app_param_t *param);
 int32_t sceSystemServiceLaunchApp(const char *title_id, const char *argv[], lnc_app_param_t *param);
+
+int32_t sceSystemServiceGetAppIdOfBigApp(void);
+int32_t sceSystemServiceKillApp(uint32_t app_id, int32_t opt, int32_t method, int32_t reason);
 
 static int valid_user(int32_t id) {
     return id != -1 && id != 0 && id != 0xFF;

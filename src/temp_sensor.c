@@ -2,6 +2,7 @@
  * Kleiner Dienst auf Port 9095, der die CPU-Temperatur liefert.
  * Anfrage: 12 Bytes. Beginnt sie mit 'L', folgt die Titel-ID eines Spiels, das
  * gestartet werden soll; Antwort dann 0xFFAABBCC, 0x4C4E4348, Rückgabecode, 0.
+ * Beginnt sie mit 'K', wird dieses Spiel beendet: 0xFFAABBCC, 0x4B494C4C, Code, 0.
  * Sonst (Statusabfrage) ist die Antwort: 4 x uint32
  *   0xFFAABBCC, Grad Celsius, CUSA-Nummer des laufenden Spiels (0 = keins),
  *   Prozess-ID des Spiels (0xFFFFFFFF = keins, 0 = nicht feststellbar).
@@ -88,6 +89,26 @@ static int open_server(void) {
     return server;
 }
 
+/*
+ * Beendet das Spiel, aber nur wenn genau dieses gerade die große App ist.
+ * 0 = beendet, -2 = läuft nicht (mehr), sonst Fehlercode des Systems.
+ */
+static int32_t close_title(const char *title_id) {
+    uint32_t cusa = 0, pid = 0;
+    running_game(&cusa, &pid);
+    if (!pid || pid == 0xFFFFFFFFu) return -2;
+
+    app_info_t info;
+    memset(&info, 0, sizeof(info));
+    if (sceKernelGetAppInfo((pid_t)pid, &info) ||
+        strncmp(info.title_id, title_id, 9)) return -2;
+
+    int32_t big_app = sceSystemServiceGetAppIdOfBigApp();
+    if (big_app <= 0 || (uint32_t)big_app != info.app_id) return -2;
+
+    return sceSystemServiceKillApp(info.app_id, -1, 0, 0);
+}
+
 static void answer(int client) {
     struct timeval timeout = {2, 0};
     setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
@@ -96,12 +117,17 @@ static void answer(int client) {
     uint8_t request[12];
     if (recv(client, request, sizeof(request), MSG_WAITALL) == sizeof(request)) {
         uint32_t response[4] = {0xFFAABBCCu, 0, 0, 0};
-        if (request[0] == 'L') {
+        if (request[0] == 'L' || request[0] == 'K') {
             char title_id[10] = {0};
             memcpy(title_id, request + 1, 9);
             if (valid_title_id(title_id)) {
-                response[1] = 0x4C4E4348u;
-                response[2] = (uint32_t)launch_title(title_id);
+                if (request[0] == 'L') {
+                    response[1] = 0x4C4E4348u;
+                    response[2] = (uint32_t)launch_title(title_id);
+                } else {
+                    response[1] = 0x4B494C4Cu;
+                    response[2] = (uint32_t)close_title(title_id);
+                }
             }
         } else {
             int temp = 0;
