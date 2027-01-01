@@ -52,11 +52,11 @@ jobs:
           }
           EOF
 
-          clang --target=x86_64-pc-freebsd12-elf -ffreestanding -fno-builtin -fPIC -c src/fan_threshold.c -o src/fan_threshold.o
-          clang --target=x86_64-pc-freebsd12-elf -ffreestanding -fno-builtin -fPIC -c src/temp_sensor.c -o src/temp_sensor.o
+          clang --target=x86_64-pc-freebsd12-elf -ffreestanding -fno-builtin -fno-pic -c src/fan_threshold.c -o src/fan_threshold.o
+          clang --target=x86_64-pc-freebsd12-elf -ffreestanding -fno-builtin -fno-pic -c src/temp_sensor.c -o src/temp_sensor.o
 
-          ld.lld -m elf_x86_64 --unresolved-symbols=ignore-all --oformat=binary -Ttext=0x0 src/fan_threshold.o -o payloads/fan-threshold.bin
-          ld.lld -m elf_x86_64 --unresolved-symbols=ignore-all --oformat=binary -Ttext=0x0 src/temp_sensor.o -o payloads/ps4debug.bin
+          ld.lld -m elf_x86_64 --image-base=0x0 -z norelro --unresolved-symbols=ignore-all --oformat=binary src/fan_threshold.o -o payloads/fan-threshold.bin
+          ld.lld -m elf_x86_64 --image-base=0x0 -z norelro --unresolved-symbols=ignore-all --oformat=binary src/temp_sensor.o -o payloads/ps4debug.bin
 
       - name: Commit Built Payloads into payloads/
         run: |
