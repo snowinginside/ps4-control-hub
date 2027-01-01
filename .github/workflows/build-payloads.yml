@@ -1,198 +1,43 @@
-name: Build Universal PS4 Payloads (All FW)
+name: Build PS4 Payloads
 
 on:
   push:
     branches: [ main ]
+    paths: [ 'src/**', 'Makefile', '.github/workflows/build-payloads.yml' ]
   workflow_dispatch:
 
 permissions:
   contents: write
 
+env:
+  SDK_COMMIT: ec404898c2829712d9b774cbf5ee6ad5c388a949
+
 jobs:
-  build-ps4-binaries:
-    runs-on: ubuntu-latest
-
+  build:
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout Hub Repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Compile Reloc-Free Position-Independent PS4 Payloads
+      - name: Toolchain installieren
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld
-          mkdir -p payloads src
+          sudo apt-get install -y clang-18 lld-18 llvm-18
 
-          cat << 'EOF' > src/payload_common.h
-          #pragma once
-          #include <stdint.h>
+      - name: ps4-payload-dev/sdk bauen (fester Stand)
+        run: |
+          git init -q "$RUNNER_TEMP/sdk"
+          cd "$RUNNER_TEMP/sdk"
+          git fetch -q --depth 1 https://github.com/ps4-payload-dev/sdk "$SDK_COMMIT"
+          git checkout -q FETCH_HEAD
+          make DESTDIR="$RUNNER_TEMP/sdkroot" install
 
-          struct payload_args {
-              int (*sceKernelDlsym)(int handle, const char* symbol, void** addrp);
-              int *rwpipe;
-              int *rwpair;
-              uint64_t kpipe_addr;
-              uint64_t kdata_base_addr;
-              int *sceKernelLoadStartModule;
-          };
-          EOF
+      - name: Payloads bauen
+        run: make -B PS4_PAYLOAD_SDK="$RUNNER_TEMP/sdkroot"
 
-          # 1. Lüfter-Zieltemperatur (100% Reloc-frei, OPCTEMP Marker)
-          cat << 'EOF' > src/fan_threshold.c
-          #include <stdint.h>
-          #include "payload_common.h"
-
-          __attribute__((section(".text.entry")))
-          void _start(struct payload_args *args) {
-              volatile uint8_t cfg[8] = { 'O', 'P', 'C', 'T', 'E', 'M', 'P', 0x4F };
-              uint8_t temp = cfg[7];
-              if (temp < 55 || temp > 79) temp = 68;
-
-              if (!args || !args->sceKernelDlsym) return;
-
-              char s_fan1[] = {'s','c','e','K','e','r','n','e','l','S','e','t','F','a','n','T','a','r','g','e','t','T','e','m','p',0};
-              char s_fan2[] = {'s','c','e','K','e','r','n','e','l','S','e','t','F','a','n','T','h','r','e','s','h','o','l','d',0};
-
-              int (*fnSetFan)(uint8_t) = 0;
-              args->sceKernelDlsym(0x2001, s_fan1, (void**)&fnSetFan);
-              if (!fnSetFan) {
-                  args->sceKernelDlsym(0x2001, s_fan2, (void**)&fnSetFan);
-              }
-              if (fnSetFan) {
-                  fnSetFan(temp);
-              }
-          }
-          EOF
-
-          # 2. Live APU-Temperatur Sensor auf Userland-Port 9095 (über libSceNet.sprx, alle FW 5.05 - 14.xx+)
-          cat << 'EOF' > src/temp_sensor.c
-          #include <stdint.h>
-          #include "payload_common.h"
-
-          struct ps4_sockaddr_in {
-              uint8_t sin_len;
-              uint8_t sin_family;
-              uint16_t sin_port;
-              uint32_t sin_addr;
-              char sin_zero[8];
-          };
-
-          __attribute__((section(".text.entry")))
-          void _start(struct payload_args *args) {
-              if (!args || !args->sceKernelDlsym) return;
-
-              char s_load[]   = {'s','c','e','K','e','r','n','e','l','L','o','a','d','S','t','a','r','t','M','o','d','u','l','e',0};
-              char s_temp[]   = {'s','c','e','K','e','r','n','e','l','G','e','t','C','p','u','T','e','m','p','e','r','a','t','u','r','e',0};
-              char s_netmod[] = {'l','i','b','S','c','e','N','e','t','.','s','p','r','x',0};
-
-              int (*fnLoadMod)(const char*, unsigned long, const void*, uint32_t, void*, void*) = 0;
-              int (*fnGetCpuTemp)(int*) = 0;
-
-              args->sceKernelDlsym(0x2001, s_load, (void**)&fnLoadMod);
-              args->sceKernelDlsym(0x2001, s_temp, (void**)&fnGetCpuTemp);
-              if (!fnLoadMod) return;
-
-              int netHandle = fnLoadMod(s_netmod, 0, 0, 0, 0, 0);
-              if (netHandle < 0) return;
-
-              char s_sock[]   = {'s','c','e','N','e','t','S','o','c','k','e','t',0};
-              char s_setopt[] = {'s','c','e','N','e','t','S','e','t','s','o','c','k','o','p','t',0};
-              char s_bind[]   = {'s','c','e','N','e','t','B','i','n','d',0};
-              char s_listen[] = {'s','c','e','N','e','t','L','i','s','t','e','n',0};
-              char s_accept[] = {'s','c','e','N','e','t','A','c','c','e','p','t',0};
-              char s_recv[]   = {'s','c','e','N','e','t','R','e','c','v',0};
-              char s_send[]   = {'s','c','e','N','e','t','S','e','n','d',0};
-              char s_close[]  = {'s','c','e','N','e','t','S','o','c','k','e','t','C','l','o','s','e',0};
-              char s_name[]   = {'O','P','C','_','T','E','M','P',0};
-
-              int (*fnSocket)(const char*, int, int, int) = 0;
-              int (*fnSetsockopt)(int, int, int, const void*, uint32_t) = 0;
-              int (*fnBind)(int, const void*, uint32_t) = 0;
-              int (*fnListen)(int, int) = 0;
-              int (*fnAccept)(int, void*, uint32_t*) = 0;
-              int (*fnRecv)(int, void*, unsigned long, int) = 0;
-              int (*fnSend)(int, const void*, unsigned long, int) = 0;
-              int (*fnClose)(int) = 0;
-
-              args->sceKernelDlsym(netHandle, s_sock,   (void**)&fnSocket);
-              args->sceKernelDlsym(netHandle, s_setopt, (void**)&fnSetsockopt);
-              args->sceKernelDlsym(netHandle, s_bind,   (void**)&fnBind);
-              args->sceKernelDlsym(netHandle, s_listen, (void**)&fnListen);
-              args->sceKernelDlsym(netHandle, s_accept, (void**)&fnAccept);
-              args->sceKernelDlsym(netHandle, s_recv,   (void**)&fnRecv);
-              args->sceKernelDlsym(netHandle, s_send,   (void**)&fnSend);
-              args->sceKernelDlsym(netHandle, s_close,  (void**)&fnClose);
-
-              if (!fnSocket || !fnBind || !fnListen || !fnAccept) return;
-
-              int srv = fnSocket(s_name, 2, 1, 0);
-              if (srv < 0) return;
-
-              int opt = 1;
-              if (fnSetsockopt) fnSetsockopt(srv, 0xffff, 0x0004, &opt, sizeof(opt));
-
-              struct ps4_sockaddr_in addr;
-              volatile uint8_t *p = (volatile uint8_t*)&addr;
-              for (unsigned int i = 0; i < sizeof(addr); i++) p[i] = 0;
-              addr.sin_len = sizeof(addr);
-              addr.sin_family = 2;
-              // Port 9095 (0x2387 -> network byte order 0x8723)
-              addr.sin_port = (uint16_t)((9095 >> 8) | ((9095 & 0xff) << 8));
-              addr.sin_addr = 0;
-
-              if (fnBind(srv, &addr, sizeof(addr)) < 0) {
-                  if (fnClose) fnClose(srv);
-                  return;
-              }
-              fnListen(srv, 4);
-
-              while (1) {
-                  int client = fnAccept(srv, 0, 0);
-                  if (client >= 0) {
-                      volatile uint32_t req[3];
-                      req[0] = 0; req[1] = 0; req[2] = 0;
-                      if (fnRecv) fnRecv(client, (void*)req, sizeof(req), 0);
-                      int cpuTemp = 0;
-                      if (fnGetCpuTemp) fnGetCpuTemp(&cpuTemp);
-                      uint32_t resp[4];
-                      resp[0] = 0xFFAABBCC;
-                      resp[1] = (uint32_t)cpuTemp;
-                      resp[2] = 0;
-                      resp[3] = 0;
-                      if (fnSend) fnSend(client, resp, sizeof(resp), 0);
-                      if (fnClose) fnClose(client);
-                  }
-              }
-          }
-          EOF
-
-          cat << 'EOF' > src/flat.ld
-          ENTRY(_start)
-          SECTIONS {
-              . = 0x0;
-              .text : {
-                  *(.text.entry)
-                  *(.text*)
-                  *(.rodata*)
-              }
-              .data : {
-                  *(.data*)
-                  *(.bss*)
-              }
-          }
-          EOF
-
-          clang --target=x86_64-pc-freebsd12-elf -O1 -ffreestanding -fno-builtin -fno-stack-protector -fPIC -c src/fan_threshold.c -o src/fan_threshold.o
-          ld.lld -m elf_x86_64 --script src/flat.ld --oformat=binary src/fan_threshold.o -o payloads/fan-threshold.bin
-
-          clang --target=x86_64-pc-freebsd12-elf -O1 -ffreestanding -fno-builtin -fno-stack-protector -fPIC -c src/temp_sensor.c -o src/temp_sensor.o
-          ld.lld -m elf_x86_64 --script src/flat.ld --oformat=binary src/temp_sensor.o -o payloads/ps4debug.bin
-
-          ls -lh payloads/
-
-      - name: Commit Reloc-Free PS4 Payloads into payloads/
+      - name: Payloads committen
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add payloads/*.bin
-          git diff --staged --quiet || git commit -m "Use libSceNet on userland port 9095 for live APU temp"
+          git diff --staged --quiet || git commit -m "Payloads neu gebaut"
           git push
