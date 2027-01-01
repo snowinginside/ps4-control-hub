@@ -36,15 +36,16 @@ jobs:
 
       - name: Compile Universal OpenOrbis Fan & Temp Sensor Payloads
         run: |
-          # 1. Lüfter-Zieltemperatur via dynamischem dlsym aus libkernel.sprx (Alle FW 5.05 - 14.xx+)
+          # 1. Lüfter-Zieltemperatur mit sicherem 8-Byte-Marker ('OPCTEMP' + 0x4F)
           cat << 'EOF' > src/fan_threshold.c
           #include <stdint.h>
           #include <orbis/libkernel.h>
 
-          volatile uint8_t target_celsius = 0x4F;
+          // Eindeutiger 8-Byte-Marker: "OPCTEMP" + Zieltemperatur (Standard 0x4F = 79°C)
+          volatile uint8_t temp_config[8] = { 'O', 'P', 'C', 'T', 'E', 'M', 'P', 0x4F };
 
           int main(void) {
-              uint8_t temp = target_celsius;
+              uint8_t temp = temp_config[7];
               if (temp < 55 || temp > 79) temp = 68;
 
               int lib = sceKernelLoadStartModule("libkernel.sprx", 0, 0, 0, 0, 0);
@@ -66,10 +67,18 @@ jobs:
           }
           EOF
 
-          # 2. Live APU-Temperatur Sensor via dynamischem dlsym auf Port 744 (Alle FW 5.05 - 14.xx+)
+          # 2. Live APU-Temperatur Sensor (Port 744) inkl. eigenem memset (0 Linker-Abhängigkeiten)
           cat << 'EOF' > src/temp_sensor.c
           #include <stdint.h>
           #include <orbis/libkernel.h>
+
+          void *memset(void *dst, int val, unsigned long len) {
+              volatile uint8_t *p = (volatile uint8_t *)dst;
+              while (len--) {
+                  *p++ = (uint8_t)val;
+              }
+              return dst;
+          }
 
           struct ps4_sockaddr_in {
               uint8_t sin_len;
@@ -105,18 +114,17 @@ jobs:
 
               if (!fnSocket || !fnBind || !fnListen || !fnAccept) return 1;
 
-              int srv = fnSocket(2, 1, 0); // AF_INET=2, SOCK_STREAM=1
+              int srv = fnSocket(2, 1, 0);
               if (srv < 0) return 1;
 
               int opt = 1;
               if (fnSetsockopt) fnSetsockopt(srv, 0xffff, 0x0004, &opt, sizeof(opt));
 
               struct ps4_sockaddr_in addr;
-              uint8_t *p = (uint8_t*)&addr;
-              for (unsigned int i = 0; i < sizeof(addr); i++) p[i] = 0;
+              memset(&addr, 0, sizeof(addr));
               addr.sin_len = sizeof(addr);
-              addr.sin_family = 2; // AF_INET
-              addr.sin_port = (uint16_t)((744 >> 8) | ((744 & 0xff) << 8)); // htons(744)
+              addr.sin_family = 2;
+              addr.sin_port = (uint16_t)((744 >> 8) | ((744 & 0xff) << 8));
               addr.sin_addr = 0;
 
               if (fnBind(srv, &addr, sizeof(addr)) < 0) {
@@ -128,7 +136,8 @@ jobs:
               while (1) {
                   int client = fnAccept(srv, 0, 0);
                   if (client >= 0) {
-                      uint32_t req[3] = {0, 0, 0};
+                      uint32_t req[3];
+                      memset(req, 0, sizeof(req));
                       if (fnRead) fnRead(client, req, sizeof(req));
                       int cpuTemp = 0;
                       if (fnGetCpuTemp) fnGetCpuTemp(&cpuTemp);
